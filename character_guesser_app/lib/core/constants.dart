@@ -12,3 +12,11 @@ class AppColors {
   static const Color onSurface = Color(0xFF111C2D);
   static const Color surfaceContainer = Color(0xE7EEFF);
 }
+
+class GameSettings {
+  /// When true, a character only shows up in the guessing game if its sound
+  /// clip exists in assets/sounds/. Leave this false until you've added
+  /// sounds, otherwise every category will be empty.
+  /// Run `dart run tool/check_assets.dart` to see what's missing.
+  static const bool requireSoundClip = false;
+}

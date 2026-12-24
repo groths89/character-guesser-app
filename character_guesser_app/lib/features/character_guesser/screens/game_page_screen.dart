@@ -6,6 +6,7 @@ import '../../../models/game_category.dart';
 import '../widgets/speller_controller.dart';
 import '../widgets/arcade_keyboard.dart';
 import '../../../services/sticker_service.dart';
+import '../../../services/asset_check.dart';
 
 class GamePage extends StatefulWidget {
   final GameCategory category;
@@ -27,6 +28,7 @@ class _GamePageState extends State<GamePage> {
   bool _isListening = false;
   bool _isWarmingUp = false;
   int _hintLevel = 0;
+  static const int _maxHints = 3;
   final AudioPlayer _audioPlayer = AudioPlayer();
 
   @override
@@ -40,6 +42,12 @@ class _GamePageState extends State<GamePage> {
       setState(() {});
     });
   }
+
+  /// Number of rounds in this game: never more than the characters available,
+  /// so a small category doesn't repeat the same character.
+  int get _sessionLength => widget.limit < _gameCharacters.length
+      ? widget.limit
+      : _gameCharacters.length;
 
   @override
   void dispose() {
@@ -66,7 +74,9 @@ class _GamePageState extends State<GamePage> {
           v0[j] + cost,
         ].reduce((a, b) => a < b ? a : b);
       }
-      for (int j = 0; j < v0.length; j++) v0[j] = v1[j];
+      for (int j = 0; j < v0.length; j++) {
+        v0[j] = v1[j];
+      }
     }
 
     return v1[s2.length];
@@ -119,7 +129,7 @@ class _GamePageState extends State<GamePage> {
       _turnsTaken++;
       _isListening = false;
       _isWarmingUp = false;
-      if (_turnsTaken >= widget.limit) {
+      if (_turnsTaken >= _sessionLength) {
         _showEndDialog();
       } else {
         _currentIndex = (_currentIndex + 1) % _gameCharacters.length;
@@ -136,25 +146,58 @@ class _GamePageState extends State<GamePage> {
     });
   }
 
+  /// Each tap unlocks the next hint, up to [_maxHints]:
+  ///   1. A clue (if the character has one) plus first letter and length.
+  ///   2. The first and last letter of each word appear faintly in the boxes.
+  ///   3. Every other letter appears faintly in the boxes.
   void _showHint() {
-    if (_isRevealed) return;
+    if (_isRevealed || _hintLevel >= _maxHints) return;
     setState(() {
-      _hintLevel = _hintLevel >= 2 ? 1 : _hintLevel + 1;
+      _hintLevel++;
     });
   }
 
   String _hintText(String name) {
     final words = name.split(' ');
-    if (_hintLevel == 1) {
-      return 'Starts with "${name[0].toUpperCase()}" • '
-          '${words.length} ${words.length == 1 ? 'word' : 'words'}';
+    final letterCount = name.replaceAll(' ', '').length;
+    final clue = _gameCharacters[_currentIndex]['clue'];
+    final basics =
+        'Starts with "${name[0].toUpperCase()}" • $letterCount letters'
+        '${words.length > 1 ? ' • ${words.length} words' : ''}';
+
+    final lines = <String>[
+      if (clue != null && clue.isNotEmpty) clue,
+      basics,
+      if (_hintLevel == 2) '👀 Look in the boxes for more letters!',
+      if (_hintLevel >= 3) '👀 Lots of letters are peeking in the boxes!',
+    ];
+    return lines.join('\n');
+  }
+
+  /// Positions in the name whose letter is shown faintly as a hint.
+  Set<int> _ghostLetterIndices(String name) {
+    if (_hintLevel < 2 || _isRevealed) return const {};
+    final indices = <int>{};
+    int wordStart = 0;
+    for (int i = 0; i <= name.length; i++) {
+      if (i == name.length || name[i] == ' ') {
+        if (i > wordStart) {
+          indices.add(wordStart);
+          indices.add(i - 1);
+          if (_hintLevel >= 3) {
+            for (int j = wordStart; j < i; j += 2) {
+              indices.add(j);
+            }
+          }
+        }
+        wordStart = i + 1;
+      }
     }
-    return words
-        .map((w) => w[0].toUpperCase() + ' _' * (w.length - 1))
-        .join('   ');
+    return indices;
   }
 
   void _playSoundHint() {
+    if (!AssetCheck.hasSound(_gameCharacters[_currentIndex])) return;
     final String? soundPath = _gameCharacters[_currentIndex]['sound'];
     if (soundPath != null && soundPath.isNotEmpty) {
       String path = soundPath.startsWith('assets/')
@@ -282,6 +325,8 @@ class _GamePageState extends State<GamePage> {
   Widget build(BuildContext context) {
     final String correctName = _gameCharacters[_currentIndex]['name']!;
     final String userText = _guessController.text.toUpperCase();
+    final Set<int> ghostLetters = _ghostLetterIndices(correctName);
+    final bool hasSound = AssetCheck.hasSound(_gameCharacters[_currentIndex]);
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -535,6 +580,8 @@ class _GamePageState extends State<GamePage> {
                               shadowColor: const Color(0xFFB26A00),
                               iconColor: const Color(0xFF78350F),
                               onTap: _showHint,
+                              dimmed: _hintLevel >= _maxHints || _isRevealed,
+                              badge: _buildHintPips(),
                             ),
                           ),
                           // Sound Button (Right)
@@ -550,6 +597,7 @@ class _GamePageState extends State<GamePage> {
                               shadowColor: const Color(0xFF0369A1),
                               iconColor: Colors.white,
                               onTap: _playSoundHint,
+                              dimmed: !hasSound,
                             ),
                           ),
                         ],
@@ -578,6 +626,8 @@ class _GamePageState extends State<GamePage> {
                                   ? userText[index]
                                   : '';
                               final bool isCurrent = index == userText.length;
+                              final bool isGhost =
+                                  !hasTyped && ghostLetters.contains(index);
 
                               // Calculate dynamic box size for extra long names
                               final double boxSize = correctName.length > 10
@@ -630,13 +680,19 @@ class _GamePageState extends State<GamePage> {
                                 ),
                                 child: Center(
                                   child: Text(
-                                    char.isEmpty && isCurrent ? '_' : char,
+                                    isGhost
+                                        ? targetChar.toUpperCase()
+                                        : (char.isEmpty && isCurrent
+                                              ? '_'
+                                              : char),
                                     style: TextStyle(
                                       fontFamily: 'Rubik',
                                       fontSize: fontSize,
                                       fontWeight: FontWeight.w900,
                                       color: hasTyped
                                           ? Colors.white
+                                          : isGhost
+                                          ? const Color(0x660369A1)
                                           : const Color(0xFF0369A1),
                                     ),
                                   ),
@@ -661,15 +717,31 @@ class _GamePageState extends State<GamePage> {
                               width: 3,
                             ),
                           ),
-                          child: Text(
-                            _hintText(correctName),
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                              fontFamily: 'Rubik',
-                              fontSize: 16,
-                              fontWeight: FontWeight.w900,
-                              color: Color(0xFF78350F),
-                            ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                'HINT $_hintLevel OF $_maxHints',
+                                style: const TextStyle(
+                                  fontFamily: 'Rubik',
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w900,
+                                  letterSpacing: 1.2,
+                                  color: Color(0xFFB45309),
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                _hintText(correctName),
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontFamily: 'Rubik',
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w900,
+                                  color: Color(0xFF78350F),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],
@@ -752,7 +824,7 @@ class _GamePageState extends State<GamePage> {
                         child: Row(
                           children: [
                             Text(
-                              "${_turnsTaken + 1}/${widget.limit}",
+                              "${_turnsTaken + 1}/${_sessionLength}",
                               style: const TextStyle(
                                 fontFamily: 'Rubik',
                                 fontSize: 12,
@@ -776,10 +848,8 @@ class _GamePageState extends State<GamePage> {
                                 child: FractionallySizedBox(
                                   alignment: Alignment.centerLeft,
                                   widthFactor:
-                                      ((_turnsTaken + 1) / widget.limit).clamp(
-                                        0.0,
-                                        1.0,
-                                      ),
+                                      ((_turnsTaken + 1) / _sessionLength)
+                                          .clamp(0.0, 1.0),
                                   child: Container(
                                     decoration: BoxDecoration(
                                       gradient: const LinearGradient(
@@ -803,57 +873,6 @@ class _GamePageState extends State<GamePage> {
                       const SizedBox(height: 16),
                     ],
                   ),
-                ),
-              ),
-
-              // Bottom Navigation Shell Bar
-              Container(
-                margin: const EdgeInsets.only(
-                  left: 16,
-                  right: 16,
-                  bottom: 12,
-                  top: 4,
-                ),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.95),
-                  borderRadius: BorderRadius.circular(40),
-                  border: Border.all(color: Colors.white, width: 4),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Color(0x4D0284C7),
-                      blurRadius: 28,
-                      offset: Offset(0, 8),
-                    ),
-                  ],
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceAround,
-                  children: [
-                    _buildNavItem(
-                      icon: Icons.videogame_asset,
-                      label: "Play",
-                      isSelected: true,
-                    ),
-                    _buildNavItem(
-                      icon: Icons.category,
-                      label: "Themes",
-                      isSelected: false,
-                    ),
-                    _buildNavItem(
-                      icon: Icons.auto_awesome_motion,
-                      label: "Collection",
-                      isSelected: false,
-                    ),
-                    _buildNavItem(
-                      icon: Icons.draw,
-                      label: "Sandbox",
-                      isSelected: false,
-                    ),
-                  ],
                 ),
               ),
             ],
@@ -880,8 +899,10 @@ class _GamePageState extends State<GamePage> {
     required Color shadowColor,
     required Color iconColor,
     required VoidCallback onTap,
+    bool dimmed = false,
+    Widget? badge,
   }) {
-    return SizedBox(
+    final button = SizedBox(
       width: 52,
       height: 52,
       child: Material(
@@ -907,56 +928,48 @@ class _GamePageState extends State<GamePage> {
         ),
       ),
     );
+    return Opacity(
+      opacity: dimmed ? 0.45 : 1,
+      child: Stack(
+        clipBehavior: Clip.none,
+        alignment: Alignment.center,
+        children: [
+          button,
+          if (badge != null) Positioned(bottom: -14, child: badge),
+        ],
+      ),
+    );
   }
 
-  Widget _buildNavItem({
-    required IconData icon,
-    required String label,
-    required bool isSelected,
-  }) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Transform.translate(
-          offset: Offset(0, isSelected ? -10 : 0),
-          child: Container(
-            padding: EdgeInsets.all(isSelected ? 10 : 8),
+  /// Three little dots under the lightbulb: one lights up per hint used.
+  Widget _buildHintPips() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        boxShadow: const [
+          BoxShadow(color: Colors.black26, offset: Offset(0, 2)),
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: List.generate(_maxHints, (i) {
+          final used = i < _hintLevel;
+          return Container(
+            width: 8,
+            height: 8,
+            margin: const EdgeInsets.symmetric(horizontal: 1.5),
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              gradient: isSelected
-                  ? const LinearGradient(
-                      colors: [Color(0xFFFDE047), Color(0xFFFDC003)],
-                    )
-                  : null,
-              color: isSelected ? null : const Color(0xFFE0F2FE),
-              border: isSelected
-                  ? Border.all(color: Colors.white, width: 3)
-                  : null,
-              boxShadow: isSelected
-                  ? const [BoxShadow(color: Color(0x8CF59E0B), blurRadius: 16)]
-                  : null,
+              color: used ? const Color(0xFFF59E0B) : const Color(0xFFE5E7EB),
+              border: Border.all(
+                color: used ? const Color(0xFFB45309) : const Color(0xFFD1D5DB),
+              ),
             ),
-            child: Icon(
-              icon,
-              color: isSelected
-                  ? const Color(0xFF78350F)
-                  : const Color(0xFF0284C7),
-              size: isSelected ? 24 : 20,
-            ),
-          ),
-        ),
-        Text(
-          label.toUpperCase(),
-          style: TextStyle(
-            fontFamily: 'Rubik',
-            fontSize: 9,
-            fontWeight: FontWeight.w900,
-            color: isSelected
-                ? const Color(0xFF0C4A6E)
-                : const Color(0xFF0284C7).withValues(alpha: 0.6),
-          ),
-        ),
-      ],
+          );
+        }),
+      ),
     );
   }
 }

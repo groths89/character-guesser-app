@@ -3,6 +3,7 @@ import '../../../models/game_category.dart';
 import '../../../models/data.dart';
 import '../screens/game_page_screen.dart';
 import '../../../core/constants.dart';
+import '../../../services/asset_check.dart';
 import '../widgets/carnival_background.dart';
 import '../widgets/category_card.dart';
 
@@ -16,7 +17,33 @@ class CategoryScreen extends StatefulWidget {
 class _CategoryScreenState extends State<CategoryScreen> {
   int sessionLimit = 5;
 
-  final List<GameCategory> categories = [
+  /// Categories after removing characters whose files are missing.
+  /// Null while the asset list is still loading.
+  List<GameCategory>? _playableCategories;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPlayableCategories();
+  }
+
+  Future<void> _loadPlayableCategories() async {
+    await AssetCheck.init();
+    if (!mounted) return;
+    setState(() {
+      _playableCategories = [
+        for (final category in allCategories)
+          if (AssetCheck.playable(category.characters).isNotEmpty)
+            GameCategory(
+              title: category.title,
+              image: category.image,
+              characters: AssetCheck.playable(category.characters),
+            ),
+      ];
+    });
+  }
+
+  final List<GameCategory> allCategories = [
     GameCategory(
       title: 'Madagascar',
       image: 'assets/categories/madagascar_poster.png',
@@ -223,72 +250,66 @@ class _CategoryScreenState extends State<CategoryScreen> {
             ),
             const SizedBox(height: 20),
             // Category Grid
-            ListView.builder(
-              physics: const NeverScrollableScrollPhysics(),
-              shrinkWrap: true,
-              itemCount: (categories.length / 2).ceil(),
-              itemBuilder: (context, rowIndex) {
-                int firstIdx = rowIndex * 2;
-                int secondIdx = firstIdx + 1;
+            if (_playableCategories == null)
+              const Padding(
+                padding: EdgeInsets.all(32),
+                child: CircularProgressIndicator(color: Colors.white),
+              )
+            else
+              ListView.builder(
+                physics: const NeverScrollableScrollPhysics(),
+                shrinkWrap: true,
+                itemCount: (_playableCategories!.length / 2).ceil(),
+                itemBuilder: (context, rowIndex) {
+                  final categories = _playableCategories!;
+                  int firstIdx = rowIndex * 2;
+                  int secondIdx = firstIdx + 1;
 
-                if (rowIndex == 1) {
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 18),
-                    child: CategoryCard(
-                      category: categories[firstIdx],
-                      onTap: () => _onCategorySelect(categories[firstIdx]),
-                      isWide: true,
-                      shadowColor: _cardStyles[2]['shadow'],
-                      borderColor: _cardStyles[2]['border'],
-                      gradientColors: _cardStyles[2]['gradient'],
-                    ),
-                  );
-                }
-
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 18),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: CategoryCard(
-                          category: categories[firstIdx],
-                          onTap: () => _onCategorySelect(categories[firstIdx]),
-                          shadowColor:
-                              _cardStyles[firstIdx %
-                                  _cardStyles.length]['shadow'],
-                          borderColor:
-                              _cardStyles[firstIdx %
-                                  _cardStyles.length]['border'],
-                          gradientColors:
-                              _cardStyles[firstIdx %
-                                  _cardStyles.length]['gradient'],
-                        ),
-                      ),
-                      const SizedBox(width: 14),
-                      if (secondIdx < categories.length)
+                    child: Row(
+                      children: [
                         Expanded(
                           child: CategoryCard(
-                            category: categories[secondIdx],
+                            category: categories[firstIdx],
                             onTap: () =>
-                                _onCategorySelect(categories[secondIdx]),
+                                _onCategorySelect(categories[firstIdx]),
                             shadowColor:
-                                _cardStyles[secondIdx %
+                                _cardStyles[firstIdx %
                                     _cardStyles.length]['shadow'],
                             borderColor:
-                                _cardStyles[secondIdx %
+                                _cardStyles[firstIdx %
                                     _cardStyles.length]['border'],
                             gradientColors:
-                                _cardStyles[secondIdx %
+                                _cardStyles[firstIdx %
                                     _cardStyles.length]['gradient'],
                           ),
-                        )
-                      else
-                        const Expanded(child: SizedBox()),
-                    ],
-                  ),
-                );
-              },
-            ),
+                        ),
+                        const SizedBox(width: 14),
+                        if (secondIdx < categories.length)
+                          Expanded(
+                            child: CategoryCard(
+                              category: categories[secondIdx],
+                              onTap: () =>
+                                  _onCategorySelect(categories[secondIdx]),
+                              shadowColor:
+                                  _cardStyles[secondIdx %
+                                      _cardStyles.length]['shadow'],
+                              borderColor:
+                                  _cardStyles[secondIdx %
+                                      _cardStyles.length]['border'],
+                              gradientColors:
+                                  _cardStyles[secondIdx %
+                                      _cardStyles.length]['gradient'],
+                            ),
+                          )
+                        else
+                          const Expanded(child: SizedBox()),
+                      ],
+                    ),
+                  );
+                },
+              ),
           ],
         ),
       ),
